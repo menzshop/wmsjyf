@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#1858c9">
     <title>DASHBOARD - WMS</title>
     <script src="theme.js"></script>
-    <link rel="stylesheet" href="style.css?v=5">
+    <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body class="dashboard-body">
 
@@ -32,6 +32,9 @@
                 <li class="menu-admin"><a onclick="showPage('page-reports-product')" id="menu-product"><svg class="ico" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg> PRODUCT</a></li>
                 <li id="menu-kelola-akun" style="display: none;">
                     <a onclick="showPage('page-kelola-akun')" id="menu-akun"><svg class="ico" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> KELOLA AKUN</a>
+                </li>
+                <li id="menu-so" style="display: none;">
+                    <a onclick="showPage('page-so-riwayat')" id="menu-so-link"><svg class="ico" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg> RIWAYAT SO</a>
                 </li>
                 <li id="menu-log-aktivitas" style="display: none;">
                     <a onclick="showPage('page-log')" id="menu-log"><svg class="ico" viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg> LOG AKTIVITAS</a>
@@ -613,6 +616,69 @@
                     <div class="table-footer"><div id="paginationHppMassal" class="pagination"></div></div>
                 </div>
 
+                <!-- HALAMAN: RIWAYAT STOCK OPNAME (SO) -->
+                <div id="page-so-riwayat" class="page-section">
+                    <div class="page-head">
+                        <div><h2>RIWAYAT STOCK OPNAME (SO)</h2><p class="page-sub">SETIAP UPLOAD SO DIBANDINGKAN DULU DENGAN STOK SISTEM. STOK BARU BERUBAH SETELAH HASILNYA DITERAPKAN.</p></div>
+                        <button class="btn btn-success" onclick="openModalSO()">UPLOAD SO BARU</button>
+                    </div>
+                    <div class="table-card">
+                        <table>
+                            <thead>
+                                <tr><th>TANGGAL</th><th>FILE</th><th>PETUGAS</th><th>STATUS</th><th class="ta-r">SESUAI</th><th class="ta-r">KURANG</th><th class="ta-r">LEBIH</th><th class="ta-r">BARU</th><th class="ta-r">TIDAK ADA DI FILE</th><th class="ta-r">TOTAL SELISIH</th><th class="ta-c">AKSI</th></tr>
+                            </thead>
+                            <tbody id="tabelSoRiwayat"><tr><td colspan="11" class="row-note">MEMUAT DATA...</td></tr></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- HALAMAN: HASIL PERBANDINGAN SO -->
+                <div id="page-so-hasil" class="page-section">
+                    <div class="page-head">
+                        <div><h2>HASIL PERBANDINGAN SO <span id="soNomor"></span></h2><p class="page-sub" id="soInfo"></p></div>
+                        <div class="toolbar">
+                            <button class="btn btn-secondary" onclick="showPage('page-so-riwayat')">&laquo; RIWAYAT SO</button>
+                            <button class="btn btn-secondary" onclick="unduhSoExcel()">UNDUH EXCEL SELISIH</button>
+                        </div>
+                    </div>
+                    <div class="so-banner" id="soBanner"></div>
+                    <div class="kpi-grid so-kpi">
+                        <div class="kpi tone-green"><div class="kpi-top"><h3>SESUAI</h3></div><div class="kpi-value" id="soKpiSesuai">0</div></div>
+                        <div class="kpi tone-red"><div class="kpi-top"><h3>KURANG</h3></div><div class="kpi-value" id="soKpiKurang">0</div></div>
+                        <div class="kpi tone-orange"><div class="kpi-top"><h3>LEBIH</h3></div><div class="kpi-value" id="soKpiLebih">0</div></div>
+                        <div class="kpi tone-blue"><div class="kpi-top"><h3>BELUM ADA DI SISTEM</h3></div><div class="kpi-value" id="soKpiBaru">0</div></div>
+                        <div class="kpi tone-violet"><div class="kpi-top"><h3>TIDAK ADA DI FILE SO</h3></div><div class="kpi-value" id="soKpiNoFile">0</div></div>
+                    </div>
+                    <div class="search-container">
+                        <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                        <input type="text" id="soCari" placeholder="CARI PRODUK, ARTIKEL, ATAU SKU..." oninput="filterSoHasil()">
+                    </div>
+                    <div class="filter-bar">
+                        <label>TAMPILKAN</label>
+                        <select id="soFilterStatus" onchange="filterSoHasil()">
+                            <option value="masalah">SEMUA YANG BERBEDA / TERTANDAI</option>
+                            <option value="selisih">KURANG + LEBIH</option>
+                            <option value="KURANG">KURANG SAJA</option>
+                            <option value="LEBIH">LEBIH SAJA</option>
+                            <option value="HANYA_DI_SO">BELUM ADA DI SISTEM</option>
+                            <option value="TIDAK_ADA_DI_FILE">TIDAK ADA DI FILE SO</option>
+                            <option value="SESUAI">YANG SESUAI</option>
+                            <option value="semua">SEMUA BARIS</option>
+                        </select>
+                        <label>KATEGORI</label>
+                        <select id="soFilterKategori" onchange="filterSoHasil()"><option value="">SEMUA</option></select>
+                        <span id="soStatusTabel" class="modal-note"></span>
+                    </div>
+                    <div class="table-card">
+                        <table>
+                            <thead><tr><th>PRODUK / SIZE</th><th>SKU</th><th class="ta-r">STOK SISTEM</th><th class="ta-r">STOK SO</th><th class="ta-r">SELISIH</th><th>KETERANGAN</th></tr></thead>
+                            <tbody id="tabelSoHasil"><tr><td colspan="6" class="row-note">MEMUAT DATA...</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="table-footer"><div id="paginationSoHasil" class="pagination"></div></div>
+                    <div class="toolbar so-aksi" id="soAksi"></div>
+                </div>
+
                 <!-- HALAMAN: KELOLA AKUN (DEVELOPER) -->
                 <div id="page-kelola-akun" class="page-section">
                     <div class="page-head">
@@ -655,16 +721,16 @@
         <div class="modal-content">
             <h3>UPLOAD HASIL STOCK OPNAME (SO)</h3>
             <p class="modal-note">
-                FORMAT EXCEL (.XLSX): <b>SKU, ARTIKETL, KATEGORI, STOK, HPP</b>.
-                <span class="warn">PERINGATAN: FITUR INI AKAN MENIMPA STOK SESUAI FILE.</span>
+                FORMAT EXCEL (.XLSX): <b>SKU, STOK</b> (WAJIB). KOLOM <b>ARTIKEL, KATEGORI, HPP</b> HANYA DIPAKAI UNTUK SKU YANG BELUM ADA DI SISTEM.<br>
+                FILE <b>DIBANDINGKAN DULU</b> DENGAN STOK SISTEM. <b>STOK BELUM BERUBAH</b> SAMPAI KAMU KLIK &quot;TERAPKAN&quot; DI HALAMAN HASIL.
             </p>
             <div class="input-group">
-                <input type="file" id="fileSo" accept=".xlsx, .xls">
+                <input type="file" id="fileSo" accept=".xlsx, .xls, .csv">
             </div>
             <div id="soResult" class="result-box" style="display:none;"></div>
             <div class="modal-actions">
                 <button class="btn btn-secondary" onclick="closeModalSO()">BATAL</button>
-                <button class="btn btn-success" id="btnUploadSo" onclick="uploadSo()">MULAI SINKRONISASI STOK</button>
+                <button class="btn btn-success" id="btnUploadSo" onclick="uploadSo()">UPLOAD &amp; BANDINGKAN</button>
             </div>
         </div>
     </div>
@@ -796,6 +862,6 @@
         </div>
     </div>
 
-    <script src="app.js?v=8"></script>
+    <script src="app.js?v=9"></script>
 </body>
 </html>

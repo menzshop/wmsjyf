@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jyf-wms-v5';
+const CACHE_NAME = 'jyf-wms-v6';
 const urlsToCache = [
   '/',
   '/index.html',

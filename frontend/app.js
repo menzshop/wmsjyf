@@ -99,6 +99,7 @@ function terapkanRole() {
     tampil('menu-developer', punyaAkses('developer'));
     tampil('menu-hpp-massal', punyaAkses('developer'));
     tampil('menu-log-aktivitas', punyaAkses('admin'));
+    tampil('menu-so', punyaAkses('admin'));
 
     const badge = document.getElementById('userRoleBadge');
     if (badge) { badge.textContent = ROLE_LABEL[user.role] || ''; badge.className = `badge role-badge badge-${user.role}`; }
@@ -161,6 +162,8 @@ function showPage(pageId) {
     if (pageId === 'page-kelola-akun') muatTabelUsers();
     if (pageId === 'page-hpp-massal') muatHppMassal();
     if (pageId === 'page-log') muatTabelLog();
+    if (pageId === 'page-so-riwayat') muatSoRiwayat();
+    if (pageId.startsWith('page-so-')) { const m = document.getElementById('menu-so-link'); if (m) m.classList.add('active'); }
 
     const today = new Date().toISOString().split('T')[0];
     
@@ -1047,21 +1050,214 @@ async function uploadCsv() {
     finally { btnUpload.disabled = false; btnUpload.textContent = 'UPLOAD & PROSES'; }
 }
 
+// ===================== STOCK OPNAME (SO): BANDINGKAN -> TERAPKAN =====================
 async function uploadSo() {
     const file = document.getElementById('fileSo').files[0];
-    const resultDiv = document.getElementById('soResult');
-    const btnUpload = document.getElementById('btnUploadSo');
+    const box = document.getElementById('soResult');
+    const btn = document.getElementById('btnUploadSo');
     if (!file) return alert('PILIH FILE EXCEL!');
     const formData = new FormData(); formData.append('file', file);
-    btnUpload.disabled = true; btnUpload.textContent = 'MENYINKRONKAN...'; resultDiv.style.display = 'none';
+    btn.disabled = true; btn.textContent = 'MEMBANDINGKAN...'; box.style.display = 'none';
     try {
-        const res = await fetch(`${API_URL}/upload-so`, { method: 'POST', headers: { 'Authorization': `Bearer ${getToken()}` }, body: formData });
+        const res = await fetch(`${API_URL}/so/bandingkan`, { method: 'POST', headers: { 'Authorization': `Bearer ${getToken()}` }, body: formData });
+        if (res.status === 401) { localStorage.clear(); window.location.href = 'index.html'; return; }
         const data = await res.json();
-        resultDiv.style.display = 'block'; resultDiv.className = 'result-box ' + (data.success ? 'ok' : 'err');
-        resultDiv.innerHTML = `<strong>${data.success ? 'BERHASIL:' : 'GAGAL:'} ${data.message}</strong>`;
+        if (data.success) {
+            document.getElementById('fileSo').value = '';
+            closeModalSO();
+            await bukaSoHasil(data.sesi_id);
+        } else {
+            const daftar = data.errors && data.errors.length
+                ? `<ul style="margin:8px 0 0 18px;line-height:1.6;">${data.errors.map(e => `<li>${esc(String(e).toUpperCase())}</li>`).join('')}</ul>` +
+                  (data.total_error > data.errors.length ? `<div style="margin-top:6px;">...DAN ${data.total_error - data.errors.length} LAINNYA</div>` : '') : '';
+            box.style.display = 'block'; box.className = 'result-box err';
+            box.innerHTML = `<strong>GAGAL: ${esc(String(data.message || '').toUpperCase())}</strong>` + daftar;
+        }
+    } catch (err) { box.className = 'result-box err'; box.style.display = 'block'; box.textContent = 'GAGAL MENGUNGGAH.'; }
+    finally { btn.disabled = false; btn.textContent = 'UPLOAD & BANDINGKAN'; }
+}
+
+const soState = { id: null, sesi: null, detail: [], grup: [], halaman: 1, perHalaman: 25 };
+const SO_LABEL = {
+    SESUAI: ['SESUAI', 'so-sesuai'], KURANG: ['KURANG', 'so-kurang'], LEBIH: ['LEBIH', 'so-lebih'],
+    HANYA_DI_SO: ['BELUM ADA DI SISTEM', 'so-baru'], TIDAK_ADA_DI_FILE: ['TIDAK ADA DI FILE SO', 'so-nofile']
+};
+const SO_STATUS_SESI = { MENUNGGU: 'MENUNGGU DITERAPKAN', DITERAPKAN: 'DITERAPKAN', DIBATALKAN: 'DIBATALKAN' };
+function tglSo(s) {
+    if (!s) return '-';
+    const d = new Date(String(s).replace(' ', 'T') + 'Z');   // waktu di database = UTC
+    return isNaN(d) ? esc(s) : d.toLocaleString('id-ID');
+}
+const angkaSo = n => (n === null || n === undefined) ? '–' : Number(n).toLocaleString('id-ID');
+
+async function muatSoRiwayat() {
+    const res = await apiFetch('/so');
+    const tbody = document.getElementById('tabelSoRiwayat');
+    if (!res || !res.data) return;
+    if (!res.data.length) { tbody.innerHTML = '<tr><td colspan="11" class="row-note">BELUM ADA RIWAYAT SO. KLIK "UPLOAD SO BARU".</td></tr>'; return; }
+    tbody.innerHTML = res.data.map(s => `
+        <tr>
+            <td class="num">${tglSo(s.created_at)}</td>
+            <td>${esc(s.nama_file)}</td>
+            <td>${esc(s.username || '-')}</td>
+            <td><span class="badge so-${String(s.status).toLowerCase()}">${SO_STATUS_SESI[s.status] || esc(s.status)}</span></td>
+            <td class="ta-r num">${s.jml_sesuai}</td>
+            <td class="ta-r num">${s.jml_kurang}</td>
+            <td class="ta-r num">${s.jml_lebih}</td>
+            <td class="ta-r num">${s.jml_baru}</td>
+            <td class="ta-r num">${s.jml_tidak_di_file}</td>
+            <td class="ta-r num">${s.total_selisih > 0 ? '+' : ''}${s.total_selisih}</td>
+            <td class="ta-c"><button class="btn btn-secondary btn-sm" onclick="bukaSoHasil(${s.id})">BUKA</button></td>
+        </tr>`).join('');
+}
+
+async function bukaSoHasil(id) {
+    const res = await apiFetch(`/so/${id}`);
+    if (!res || !res.success) return alert('GAGAL MEMBUKA SO: ' + String(res?.message || '').toUpperCase());
+    soState.id = id; soState.sesi = res.sesi; soState.detail = res.detail; soState.halaman = 1;
+    document.getElementById('soCari').value = '';
+    document.getElementById('soFilterStatus').value = 'masalah';
+    const kategori = [...new Set(res.detail.map(d => d.kategori).filter(Boolean))].sort();
+    document.getElementById('soFilterKategori').innerHTML = '<option value="">SEMUA</option>' + kategori.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('');
+    showPage('page-so-hasil');
+    renderSoRingkasan();
+    filterSoHasil();
+}
+
+function renderSoRingkasan() {
+    const s = soState.sesi;
+    document.getElementById('soNomor').textContent = `#${s.id}`;
+    document.getElementById('soInfo').textContent = `FILE: ${s.nama_file} · OLEH ${String(s.username || '-').toUpperCase()} · ${tglSo(s.created_at)} · ${s.total_sku_file} SKU DI FILE`;
+    document.getElementById('soKpiSesuai').textContent = s.jml_sesuai;
+    document.getElementById('soKpiKurang').textContent = s.jml_kurang;
+    document.getElementById('soKpiLebih').textContent = s.jml_lebih;
+    document.getElementById('soKpiBaru').textContent = s.jml_baru;
+    document.getElementById('soKpiNoFile').textContent = s.jml_tidak_di_file;
+
+    const banner = document.getElementById('soBanner');
+    const aksi = document.getElementById('soAksi');
+    if (s.status === 'MENUNGGU') {
+        banner.className = 'so-banner menunggu';
+        banner.innerHTML = '<b>STOK BELUM DIUBAH.</b> INI BARU PERBANDINGAN. KLIK &quot;TERAPKAN HASIL SO KE STOK&quot; DI BAWAH JIKA ANGKA SO SUDAH BENAR (HANYA KOLOM STOK YANG DITIMPA; HPP BARANG LAMA TETAP). SKU YANG TIDAK ADA DI FILE SO HANYA DITANDAI, TIDAK DIUBAH.';
+        aksi.innerHTML = '<button class="btn btn-secondary" onclick="batalSo()">BATALKAN SESI INI</button>' +
+                         '<button class="btn btn-success" id="btnTerapkanSo" onclick="terapkanSo()">TERAPKAN HASIL SO KE STOK</button>';
+    } else if (s.status === 'DITERAPKAN') {
+        banner.className = 'so-banner diterapkan';
+        banner.innerHTML = `<b>SUDAH DITERAPKAN</b> OLEH ${esc(String(s.diterapkan_oleh || '-').toUpperCase())} PADA ${tglSo(s.diterapkan_at)}. ${esc(String(s.catatan || '').toUpperCase())}`;
+        aksi.innerHTML = '';
+    } else {
+        banner.className = 'so-banner dibatalkan';
+        banner.innerHTML = '<b>SESI DIBATALKAN.</b> STOK TIDAK BERUBAH.';
+        aksi.innerHTML = '';
+    }
+}
+
+function filterSoHasil() {
+    const q = document.getElementById('soCari').value.trim().toLowerCase();
+    const st = document.getElementById('soFilterStatus').value;
+    const kat = document.getElementById('soFilterKategori').value;
+    const lolos = d => {
+        if (st === 'masalah' && d.status === 'SESUAI') return false;
+        if (st === 'selisih' && d.status !== 'KURANG' && d.status !== 'LEBIH') return false;
+        if (!['masalah', 'selisih', 'semua'].includes(st) && d.status !== st) return false;
+        if (kat && d.kategori !== kat) return false;
+        if (q && !(String(d.sku).toLowerCase().includes(q) || String(d.artikel).toLowerCase().includes(q) || String(d.model).toLowerCase().includes(q))) return false;
+        return true;
+    };
+    const peta = new Map();
+    soState.detail.filter(lolos).forEach(d => {
+        const k = d.model || d.artikel;
+        if (!peta.has(k)) peta.set(k, { model: k, kategori: d.kategori, baris: [] });
+        peta.get(k).baris.push(d);
+    });
+    soState.grup = [...peta.values()];   // urutan sudah per model dari server
+    soState.halaman = 1;
+    renderSoHasil();
+}
+
+function renderSoHasil() {
+    const tbody = document.getElementById('tabelSoHasil');
+    const total = soState.grup.length;
+    const totalHal = Math.max(1, Math.ceil(total / soState.perHalaman));
+    soState.halaman = Math.min(Math.max(1, soState.halaman), totalHal);
+    const awal = (soState.halaman - 1) * soState.perHalaman;
+    const grup = soState.grup.slice(awal, awal + soState.perHalaman);
+    const kelas = n => (n < 0 ? 'so-neg' : (n > 0 ? 'so-pos' : ''));
+    const plus = n => (n > 0 ? '+' : '') + n.toLocaleString('id-ID');
+
+    if (!grup.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="row-note">TIDAK ADA DATA PADA FILTER INI</td></tr>';
+    } else {
+        tbody.innerHTML = grup.map(g => {
+            const adaSis = g.baris.filter(d => d.stok_sistem !== null), adaSo = g.baris.filter(d => d.stok_so !== null);
+            const sis = adaSis.reduce((t, d) => t + d.stok_sistem, 0);
+            const so = adaSo.reduce((t, d) => t + d.stok_so, 0);
+            const ada = g.baris.filter(d => d.selisih !== null);
+            const sel = ada.reduce((t, d) => t + d.selisih, 0);
+            const head = `<tr class="so-grup">
+                <td colspan="2">${esc(g.model)} <span class="muted-text">${g.kategori ? '· ' + esc(g.kategori) : ''} · ${g.baris.length} SIZE/SKU</span></td>
+                <td class="ta-r num">${adaSis.length ? sis.toLocaleString('id-ID') : '–'}</td><td class="ta-r num">${adaSo.length ? so.toLocaleString('id-ID') : '–'}</td>
+                <td class="ta-r num ${kelas(sel)}">${ada.length ? plus(sel) : '–'}</td><td></td></tr>`;
+            const isi = g.baris.map(d => {
+                const [teks, cls] = SO_LABEL[d.status] || [d.status, 'so-nofile'];
+                const sizeTeks = d.size && d.size !== '-' ? `SIZE ${esc(d.size)}` : esc(d.artikel);
+                return `<tr class="so-size">
+                    <td>${sizeTeks}</td><td class="sku">${esc(d.sku)}</td>
+                    <td class="ta-r num">${angkaSo(d.stok_sistem)}</td><td class="ta-r num">${angkaSo(d.stok_so)}</td>
+                    <td class="ta-r num ${d.selisih === null ? '' : kelas(d.selisih)}">${d.selisih === null ? '–' : plus(d.selisih)}</td>
+                    <td><span class="badge ${cls}">${teks}</span></td></tr>`;
+            }).join('');
+            return head + isi;
+        }).join('');
+    }
+
+    const baris = soState.grup.reduce((t, g) => t + g.baris.length, 0);
+    document.getElementById('soStatusTabel').textContent = `${total} PRODUK · ${baris} SKU DITAMPILKAN`;
+    let tombol = `<button class="btn btn-secondary btn-sm" onclick="halamanSoHasil(${soState.halaman - 1})" ${soState.halaman === 1 ? 'disabled' : ''}>&laquo; PREV</button>`;
+    tombol += `<span class="muted-text" style="padding:0 10px;">HALAMAN ${soState.halaman} / ${totalHal}</span>`;
+    tombol += `<button class="btn btn-secondary btn-sm" onclick="halamanSoHasil(${soState.halaman + 1})" ${soState.halaman === totalHal ? 'disabled' : ''}>NEXT &raquo;</button>`;
+    document.getElementById('paginationSoHasil').innerHTML = tombol;
+}
+function halamanSoHasil(h) { soState.halaman = h; renderSoHasil(); }
+
+async function terapkanSo(paksa = false) {
+    const s = soState.sesi;
+    if (!s) return;
+    if (!paksa) {
+        const ubah = s.jml_kurang + s.jml_lebih;
+        if (!confirm(`TERAPKAN HASIL SO KE STOK?\n\n- ${ubah} SKU stoknya diganti dengan angka SO\n- ${s.jml_baru} barang baru dibuat\n- ${s.jml_tidak_di_file} SKU tidak ada di file SO tidak diubah\n\nTindakan ini tidak bisa dibatalkan.`)) return;
+    }
+    const btn = document.getElementById('btnTerapkanSo');
+    if (btn) { btn.disabled = true; btn.textContent = 'MENERAPKAN...'; }
+    const res = await apiFetch(`/so/${soState.id}/terapkan`, { method: 'POST', body: JSON.stringify({ paksa }) });
+    if (res && res.perlu_konfirmasi) {
+        const contoh = (res.contoh || []).map(c => `${c.sku}: ${c.saat_dibandingkan} -> ${c.sekarang}`).join('\n');
+        if (confirm(`${res.message}\n\nContoh:\n${contoh}\n\nLanjutkan?`)) return terapkanSo(true);
+    } else if (res && res.success) {
+        alert(String(res.message).toUpperCase());
         muatTabelBarang(); muatDashboard();
-    } catch (err) { resultDiv.className = 'result-box err'; resultDiv.style.display = 'block'; resultDiv.textContent = 'GAGAL MENGUNGGAH.'; }
-    finally { btnUpload.disabled = false; btnUpload.textContent = 'MULAI SINKRONISASI STOK'; }
+    } else {
+        alert('GAGAL: ' + String(res?.message || 'TIDAK BISA MENERAPKAN').toUpperCase());
+    }
+    await bukaSoHasil(soState.id);
+}
+
+async function batalSo() {
+    if (!confirm('BATALKAN SESI SO INI? STOK TIDAK AKAN BERUBAH.')) return;
+    const res = await apiFetch(`/so/${soState.id}/batal`, { method: 'POST' });
+    if (!res || !res.success) alert('GAGAL: ' + String(res?.message || '').toUpperCase());
+    await bukaSoHasil(soState.id);
+}
+
+async function unduhSoExcel() {
+    try {
+        const res = await fetch(`${API_URL}/so/${soState.id}/excel`, { headers: { 'Authorization': `Bearer ${getToken()}` } });
+        if (!res.ok) throw new Error();
+        const url = window.URL.createObjectURL(await res.blob());
+        const a = document.createElement('a');
+        a.href = url; a.download = `Selisih_SO_${soState.id}.xlsx`;
+        document.body.appendChild(a); a.click(); a.remove();
+    } catch (err) { alert('GAGAL MENGUNDUH EXCEL'); }
 }
 
 
@@ -1300,7 +1496,7 @@ async function muatTabelLog() {
         
         if (l.aksi === 'TRANSAKSI') { badgeClass = 'badge-log-trx'; }
         else if (l.aksi === 'HAPUS BARANG' || l.aksi === 'HAPUS SEMUA DATA') { badgeClass = 'badge-log-del'; }
-        else if (l.aksi === 'IMPORT EXCEL' || l.aksi === 'UPLOAD SO' || l.aksi === 'UPLOAD TRANSAKSI') { badgeClass = 'badge-log-imp'; }
+        else if (l.aksi === 'IMPORT EXCEL' || l.aksi === 'UPLOAD SO' || l.aksi === 'TERAPKAN SO' || l.aksi === 'UPLOAD TRANSAKSI') { badgeClass = 'badge-log-imp'; }
         else if (l.aksi === 'TAMBAH RINCIAN' || l.aksi === 'EDIT RINCIAN') { badgeClass = 'badge-log-imp'; }
         else if (l.aksi === 'HAPUS RINCIAN') { badgeClass = 'badge-log-del'; }
         else if (l.aksi === 'BACKUP DATABASE') { badgeClass = 'badge-log-imp'; }

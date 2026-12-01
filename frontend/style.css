@@ -597,3 +597,22 @@ table.compare .cmp-value { font-family: var(--font-mono); font-size: 26px; font-
     .riwayat-tgl { width: 100%; }
     .riwayat-tgl input[type="date"] { flex: 1 1 0; width: auto; min-width: 0; padding: 0 8px; font-size: 13px; }
 }
+
+
+/* ===== STOCK OPNAME (SO): PERBANDINGAN & RIWAYAT ===== */
+.so-kpi { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin-top: 8px; }
+.so-kpi .kpi-value { font-size: 26px; color: var(--tone); }
+.so-banner { margin: 0 0 14px; padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid transparent; font-size: 12.5px; letter-spacing: 0.04em; line-height: 1.6; }
+.so-banner.menunggu { color: var(--tone-orange); background: var(--tone-orange-soft); border-color: var(--tone-orange-soft); }
+.so-banner.diterapkan { color: var(--tone-green); background: var(--tone-green-soft); border-color: var(--tone-green-soft); }
+.so-banner.dibatalkan { color: var(--muted); background: var(--surface-3); border-color: var(--border); }
+.badge.so-sesuai, .badge.so-diterapkan { color: var(--tone-green); background: var(--tone-green-soft); }
+.badge.so-kurang { color: var(--tone-red); background: var(--tone-red-soft); }
+.badge.so-lebih, .badge.so-menunggu { color: var(--tone-orange); background: var(--tone-orange-soft); }
+.badge.so-baru { color: var(--tone-blue); background: var(--tone-blue-soft); }
+.badge.so-nofile, .badge.so-dibatalkan { color: var(--muted); background: var(--surface-3); }
+.so-grup td { background: var(--surface-3); font-weight: 600; }
+.so-size td:first-child { padding-left: 30px; }
+.so-neg { color: var(--tone-red); font-weight: 600; }
+.so-pos { color: var(--tone-orange); font-weight: 600; }
+.so-aksi { justify-content: flex-end; margin-top: 18px; }
