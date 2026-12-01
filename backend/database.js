@@ -71,6 +71,45 @@ db.exec(`
   )
 `);
 
+// Tabel Stock Opname (SO): sesi perbandingan + rinciannya. Dipakai fitur "Upload SO" dan "Riwayat SO".
+db.exec(`
+  CREATE TABLE IF NOT EXISTS so_sesi (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nama_file TEXT,
+    user_id INTEGER,
+    username TEXT,
+    status TEXT NOT NULL DEFAULT 'MENUNGGU',
+    total_sku_file INTEGER DEFAULT 0,
+    jml_sesuai INTEGER DEFAULT 0,
+    jml_kurang INTEGER DEFAULT 0,
+    jml_lebih INTEGER DEFAULT 0,
+    jml_baru INTEGER DEFAULT 0,
+    jml_tidak_di_file INTEGER DEFAULT 0,
+    total_selisih INTEGER DEFAULT 0,
+    catatan TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    diterapkan_at DATETIME,
+    diterapkan_oleh TEXT
+  );
+  CREATE TABLE IF NOT EXISTS so_detail (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sesi_id INTEGER NOT NULL,
+    barang_id INTEGER,
+    sku TEXT,
+    artikel TEXT,
+    kategori TEXT,
+    size TEXT,
+    model TEXT,
+    stok_sistem INTEGER,
+    stok_so INTEGER,
+    selisih INTEGER,
+    status TEXT,
+    hpp INTEGER DEFAULT 0,
+    FOREIGN KEY (sesi_id) REFERENCES so_sesi(id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_so_detail_sesi ON so_detail(sesi_id);
+`);
+
 // Kolom penanda Pengiriman Kilat (barang keluar Shopee via kilat)
 if (!db.prepare('PRAGMA table_info(transaksi)').all().some(c => c.name === 'kilat')) {
   db.exec('ALTER TABLE transaksi ADD COLUMN kilat INTEGER DEFAULT 0');

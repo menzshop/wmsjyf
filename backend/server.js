@@ -9,6 +9,7 @@ const path = require('path');
 const xlsx = require('xlsx');
 const db = require('./database');
 const { KONFIG, kolomTemplate, prosesTransaksiExcel } = require('./transaksi-excel');
+const SO = require('./so');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -809,33 +810,84 @@ app.post('/api/import-csv', authMiddleware, adminMiddleware, upload.single('file
   res.json({ success: true, message: `Berhasil import ${successCount} data baru.` });
 });
 
-app.post('/api/upload-so', authMiddleware, adminMiddleware, upload.single('file'), (req, res) => {
-  if (!req.file) return res.status(400).json({ success: false, message: 'File tidak ditemukan' });
-  const workbook = xlsx.readFile(req.file.path);
-  const data = xlsx.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
-  let successCount = 0;
-  const stmt = db.prepare(`INSERT INTO barang (sku, artikel, kategori, size, stok, hpp) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(sku) DO UPDATE SET stok = excluded.stok, artikel = excluded.artikel, kategori = excluded.kategori, hpp = excluded.hpp`);
+// ============ STOCK OPNAME (SO): BANDINGKAN, TERAPKAN, RIWAYAT ============
+// 1) Upload file SO -> hanya dibandingkan dengan stok sistem (stok TIDAK diubah), hasilnya disimpan sebagai sesi.
+app.post('/api/so/bandingkan', authMiddleware, adminMiddleware,
+  (req, res, next) => uploadMemori.single('file')(req, res, err => {
+    if (err) return res.status(400).json({ success: false, message: err.code === 'LIMIT_FILE_SIZE' ? 'File terlalu besar (maksimal 5 MB)' : 'Gagal membaca file' });
+    next();
+  }),
+  (req, res) => {
+    if (!req.file) return res.status(400).json({ success: false, message: 'File tidak ditemukan' });
+    if (!/\.(xlsx|xls|csv)$/i.test(req.file.originalname || '')) return res.status(400).json({ success: false, message: 'Gunakan file Excel (.xlsx / .xls) atau .csv' });
+    let baca;
+    try { baca = SO.bacaFileSO(xlsx, req.file.buffer); }
+    catch (err) { return res.status(400).json({ success: false, message: 'File Excel tidak bisa dibaca' }); }
+    if (baca.error) return res.status(400).json({ success: false, message: baca.error });
 
-  data.forEach(row => {
-    const sku = (row.SKU || row.sku || '').toString().trim();
-    const artikel = (row.ARTIKETL || row.ARTIKEL || row.artikel || '').toString().trim();
-    const kategori = (row.KATEGORI || row.kategori || '').toString().trim();
-    const stok = parseInt(row.STOK || row.stok || 0);
-    const hpp = parseInt(row.HPP || row.hpp || 0);
-    if (!sku || !artikel || sku.toLowerCase() === 'sku') return;
-
-    let size = '-';
-    const katLower = kategori.toLowerCase();
-    if (katLower.includes('sepatu') || katLower.includes('sandal')) {
-      const match = artikel.match(/\b(3[0-9]|4[0-9])\b/); 
-      if (match) size = match[0];
+    const sistem = db.prepare('SELECT id, sku, artikel, kategori, size, stok, hpp FROM barang').all();
+    const hasil = SO.bandingkan(sistem, baca.rows);
+    if (hasil.errors) {
+      return res.status(400).json({ success: false, message: `Ada ${hasil.errors.length} masalah di file. Tidak ada yang disimpan.`, errors: hasil.errors.slice(0, 50), total_error: hasil.errors.length });
     }
-    stmt.run(sku, artikel, kategori, size, stok, hpp);
-    successCount++;
+    const id = SO.simpanSesi(db, { user: req.user, namaFile: req.file.originalname, hasil });
+    const r = hasil.ringkasan;
+    catatLog(req.user.id, req.user.username, 'UPLOAD SO', `Bandingkan SO "${req.file.originalname}": ${r.jml_sesuai} sesuai, ${r.jml_kurang} kurang, ${r.jml_lebih} lebih, ${r.jml_baru} baru, ${r.jml_tidak_di_file} tidak ada di file (stok belum diubah)`);
+    res.json({ success: true, sesi_id: id, ringkasan: r, message: 'Perbandingan selesai. Stok belum diubah.' });
   });
-  fs.unlinkSync(req.file.path);
-  catatLog(req.user.id, req.user.username, 'UPLOAD SO', `Sinkronisasi stok ${successCount} data`);
-  res.json({ success: true, message: `Berhasil menyinkronkan ${successCount} data hasil SO.` });
+
+app.get('/api/so', authMiddleware, adminMiddleware, (req, res) => {
+  res.json({ success: true, data: SO.daftarSesi(db) });
+});
+
+app.get('/api/so/:id', authMiddleware, adminMiddleware, (req, res) => {
+  const data = SO.ambilSesi(db, parseInt(req.params.id));
+  if (!data) return res.status(404).json({ success: false, message: 'Sesi SO tidak ditemukan.' });
+  res.json({ success: true, ...data });
+});
+
+// 2) Terapkan hasil SO ke stok (hanya kolom stok; barang baru dibuat; HPP barang lama tidak disentuh)
+app.post('/api/so/:id/terapkan', authMiddleware, adminMiddleware, (req, res) => {
+  const id = parseInt(req.params.id);
+  const h = SO.terapkan(db, id, req.user, req.body && req.body.paksa === true);
+  if (!h.ok) return res.status(h.kode || 400).json({ success: false, message: h.message, perlu_konfirmasi: !!h.perlu_konfirmasi, drift: h.drift, contoh: h.contoh });
+  catatLog(req.user.id, req.user.username, 'TERAPKAN SO', `Sesi SO #${id}: ${h.diubah} stok diubah, ${h.baru} barang baru, ${h.drift} SKU berubah sejak perbandingan`);
+  res.json({ success: true, ...h, message: `Hasil SO diterapkan: ${h.diubah} stok diubah, ${h.baru} barang baru.` });
+});
+
+app.post('/api/so/:id/batal', authMiddleware, adminMiddleware, (req, res) => {
+  const id = parseInt(req.params.id);
+  const h = SO.batalkan(db, id);
+  if (!h.ok) return res.status(h.kode || 400).json({ success: false, message: h.message });
+  catatLog(req.user.id, req.user.username, 'BATAL SO', `Sesi SO #${id} dibatalkan, stok tidak berubah`);
+  res.json({ success: true, message: 'Sesi SO dibatalkan. Stok tidak berubah.' });
+});
+
+// 3) Unduh Excel selisih (semua baris yang tidak sesuai) + ringkasan
+app.get('/api/so/:id/excel', authMiddleware, adminMiddleware, (req, res) => {
+  const data = SO.ambilSesi(db, parseInt(req.params.id));
+  if (!data) return res.status(404).json({ success: false, message: 'Sesi SO tidak ditemukan.' });
+  const { sesi, detail } = data;
+  const urut = { KURANG: 1, LEBIH: 2, HANYA_DI_SO: 3, TIDAK_ADA_DI_FILE: 4 };
+  const baris = detail.filter(d => d.status !== 'SESUAI').sort((a, b) => (urut[a.status] - urut[b.status]) || String(a.model).localeCompare(String(b.model)))
+    .map(d => ({
+      'STATUS': d.status.replace(/_/g, ' '), 'PRODUK': d.model, 'SIZE': d.size, 'SKU': d.sku, 'ARTIKEL': d.artikel, 'KATEGORI': d.kategori,
+      'STOK SISTEM': d.stok_sistem ?? '', 'STOK SO': d.stok_so ?? '', 'SELISIH': d.selisih ?? '', 'KETERANGAN': SO.KETERANGAN[d.status]
+    }));
+  const ws = xlsx.utils.json_to_sheet(baris.length ? baris : [{ 'STATUS': 'TIDAK ADA SELISIH' }]);
+  ws['!cols'] = [{ wch: 20 }, { wch: 30 }, { wch: 8 }, { wch: 20 }, { wch: 34 }, { wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 56 }];
+  const ringkas = xlsx.utils.aoa_to_sheet([
+    ['RINGKASAN SO #' + sesi.id], ['File', sesi.nama_file], ['Petugas', sesi.username], ['Tanggal (UTC)', sesi.created_at], ['Status', sesi.status],
+    ['SKU di file', sesi.total_sku_file], ['Sesuai', sesi.jml_sesuai], ['Kurang', sesi.jml_kurang], ['Lebih', sesi.jml_lebih],
+    ['Hanya di file SO (baru)', sesi.jml_baru], ['Tidak ada di file SO', sesi.jml_tidak_di_file], ['Total selisih (pcs)', sesi.total_selisih]
+  ]);
+  ringkas['!cols'] = [{ wch: 26 }, { wch: 40 }];
+  const wb = xlsx.utils.book_new();
+  xlsx.utils.book_append_sheet(wb, ws, 'Selisih');
+  xlsx.utils.book_append_sheet(wb, ringkas, 'Ringkasan');
+  res.setHeader('Content-Disposition', `attachment; filename="Selisih_SO_${sesi.id}.xlsx"`);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.send(xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' }));
 });
 
 app.listen(PORT, '0.0.0.0', () => {
